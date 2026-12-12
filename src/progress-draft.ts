@@ -15,10 +15,13 @@
 
 import type { ChannelLogSink } from 'openclaw/plugin-sdk/channel-contract';
 import {
-  buildChannelProgressDraftLineForEntry,
+  buildChannelProgressDraftLine,
+  compactChannelProgressDraftLine,
   createChannelProgressDraftCompositor,
   createDraftStreamLoop,
   createLivePreviewLifecycle,
+  resolveChannelProgressDraftMaxLineChars,
+  resolveChannelStreamingPreviewCommandText,
 } from 'openclaw/plugin-sdk/channel-outbound';
 
 import type { ResolvedMaxAccount } from './accounts.js';
@@ -33,7 +36,7 @@ type Compositor = ReturnType<typeof createChannelProgressDraftCompositor>;
 type CompositorParams = Parameters<typeof createChannelProgressDraftCompositor>[0];
 type ProgressEntry = CompositorParams['entry'];
 type ProgressEventLineBuilder = NonNullable<CompositorParams['buildProgressEventLine']>;
-type ProgressDraftLine = NonNullable<ReturnType<typeof buildChannelProgressDraftLineForEntry>>;
+type ProgressDraftLine = NonNullable<ReturnType<typeof buildChannelProgressDraftLine>>;
 /**
  * `toolIcons` reached the SDK with OpenClaw 2026.10.5, where the tool glyph
  * became opt-in. The plugin still supports 2026.9.6, whose type does not know
@@ -85,13 +88,22 @@ export interface MaxProgressDraft {
  * show routes"). `status` stays on the row, so core goes on treating a
  * failed, errored or blocked tool row as it does now. Exported for tests.
  */
-export function shapeMaxToolRow(line: ProgressDraftLine): ProgressDraftLine {
+export function shapeMaxToolRow(
+  line: ProgressDraftLine,
+  maxLineChars = resolveChannelProgressDraftMaxLineChars(undefined),
+): ProgressDraftLine {
   const parts = [line.icon, line.label].filter(Boolean);
   // A detail that repeats the label or already is the status adds nothing.
   if (line.detail && line.detail !== line.label && line.detail !== line.status) {
     parts.push(`· ${line.detail}`);
   }
-  const text = parts.join(' ');
+  // Core appends the status after the label. Reserve its space before a
+  // long detail can push it past the end of the compact row.
+  const label = parts.join(' ');
+  const text =
+    line.status && line.status !== 'completed'
+      ? compactChannelProgressDraftLine(label, maxLineChars - Array.from(line.status).length - 2)
+      : label;
   // toolName stays, so core still treats the row as a command row when it
   // compacts a long line. No bullet: the glyph leads the row.
   return {
@@ -107,10 +119,17 @@ export function shapeMaxToolRow(line: ProgressDraftLine): ProgressDraftLine {
 
 /** Tool rows of the turn status, shaped close to the rows of Telegram. */
 function createMaxProgressEventLine(entry: ProgressEntry): ProgressEventLineBuilder {
+  const maxLineChars = resolveChannelProgressDraftMaxLineChars(entry);
+  const commandText = resolveChannelStreamingPreviewCommandText(entry);
   return (input, options) => {
-    const line = buildChannelProgressDraftLineForEntry(entry, input, options);
+    // The entry builder can shorten the tool title to “…” before MAX has
+    // shaped the detail. Let core filter commands, then compact the MAX row.
+    const line = buildChannelProgressDraftLine(input, {
+      ...options,
+      commandText: options?.commandText ?? commandText,
+    });
     if (input.event !== 'item' || !line || !line.toolName) return line;
-    return shapeMaxToolRow(line);
+    return shapeMaxToolRow(line, maxLineChars);
   };
 }
 

@@ -333,6 +333,20 @@ describe('MAX turn status: tool rows', () => {
     await progress.close();
   });
 
+  it('keeps the failure visible when core compacts a long Read path', async () => {
+    const progress = createMaxProgressDraft({ account: account(), chatId: '5005' });
+    await progress.replyOptions.onItemEvent(
+      activity('c1', 'read', {
+        title: 'Read',
+        meta: `from /${'directory/'.repeat(30)}file.txt`,
+        phase: 'end',
+        status: 'failed',
+      }),
+    );
+    expect(send.mock.calls.at(-1)?.[1]).toMatch(/Read · from .*…: failed$/m);
+    await progress.close();
+  });
+
   it('shows a failed tool row at once, as for any row that keeps its status', async () => {
     const progress = createMaxProgressDraft({
       account: account({ progress: { toolProgress: true, commandText: 'raw' } }),
